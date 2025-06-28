@@ -223,46 +223,55 @@ class EasyOsc {
       EasyOsc () {}
     #endif
 
-    #ifdef ESP32
-      IPAddress begin() {
-        switch (conf.type) {
-          case USB_SERIAL : break;
+   #ifdef ESP32
+  IPAddress begin() {
+    const int MAX_CLIENTS = 13; // <-- modifie ici si tu veux plus ou moins de clients à voir comment intégrer ça dans swissarmyknife comme commande dynamique
 
-          case REGULAR_WIFI:
-            if(conf.pwd.equals(""))WiFi.begin(conf.ssid);
-            else WiFi.begin(conf.ssid, conf.pwd);
-            Serial.println("Connecting on : " + conf.ssid);
-            while(WiFi.status() != WL_CONNECTED){
-              delay(500);
-              Serial.print(".");
-            }
-            Serial.println("\nDone");
+    switch (conf.type) {
+      case USB_SERIAL:
+        break;
 
-            Udp.begin(conf.inPort);
-           return WiFi.localIP();
-
-          case ACCESS_POINT:
-            if(conf.pwd.equals("")){
-              if(!WiFi.softAP(conf.ssid)){
-                Serial.println("Soft AP creation failed.");
-                while(1);
-              }
-            } else {
-              if(!WiFi.softAP(conf.ssid, conf.pwd)){
-                Serial.println("Soft AP creation failed.");
-                while(1);
-              }
-            }
-            Udp.begin(conf.inPort);
-            return WiFi.softAPIP();
+      case REGULAR_WIFI:
+        if(conf.pwd.equals("")) WiFi.begin(conf.ssid);
+        else WiFi.begin(conf.ssid, conf.pwd);
+        Serial.println("Connecting on : " + conf.ssid);
+        while(WiFi.status() != WL_CONNECTED){
+          delay(500);
+          Serial.print(".");
         }
-        return IPAddress();
-      }
-    #else
-      void begin() {
-        conf.con_type = USB_SERIAL;
-      }
-    #endif
+        Serial.println("\nDone");
+
+        Udp.begin(conf.inPort);
+        return WiFi.localIP();
+
+      case ACCESS_POINT:
+        // Optionnel : configurer IP manuellement
+        // WiFi.softAPConfig(IPAddress(192,168,4,1), IPAddress(192,168,4,1), IPAddress(255,255,255,0));
+
+        if(conf.pwd.equals("")){
+          if(!WiFi.softAP(conf.ssid.c_str(), nullptr, 1, false, MAX_CLIENTS)){
+            Serial.println("Soft AP creation failed.");
+            while(1);
+          }
+        } else {
+          if(!WiFi.softAP(conf.ssid.c_str(), conf.pwd.c_str(), 1, false, MAX_CLIENTS)){
+            Serial.println("Soft AP creation failed.");
+            while(1);
+          }
+        }
+
+        Udp.begin(conf.inPort);
+        return WiFi.softAPIP();
+    }
+
+    return IPAddress();
+  }
+#else
+  void begin() {
+    conf.con_type = USB_SERIAL;
+  }
+#endif
+ 
 
     IPAddress getIp(){
       switch (conf.type) {
