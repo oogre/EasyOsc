@@ -3,7 +3,7 @@
 #define easyOsc_h
 
 #include <Arduino.h>
-
+#include <ESPmDNS.h>
 #include "Dictionary/Dictionary.h"
 #include "OSC/OSCMessage.h"
 #include "OSC/OSCBoards.h"
@@ -21,10 +21,39 @@ SLIPEncodedSerial SLIPSerial(Serial); // Change to Serial1 or Serial2 etc. for b
 #ifdef ESP32
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#define WL_MAC_ADDR_LENGTH 6
 #endif
 
+
+
 class EasyOsc {
-  public :
+
+    public :
+      typedef std::array<uint8_t, 6> MAC_ADDRESS;
+      union ADDRESS_CONVERTER {
+          MAC_ADDRESS macAddress;
+          uint8_t bytes[WL_MAC_ADDR_LENGTH];
+      };
+    public :
+        static MAC_ADDRESS getMacAddress(){
+            uint8_t macAdrs[WL_MAC_ADDR_LENGTH];
+            WiFi.macAddress(macAdrs);
+            ADDRESS_CONVERTER addressConverter;
+            memcpy (addressConverter.bytes, macAdrs, WL_MAC_ADDR_LENGTH);
+            return addressConverter.macAddress;
+        }
+        static String getId(){
+            MAC_ADDRESS macAddress = getMacAddress();
+            String result = "ESP-";
+            String byte4 = String(macAddress[3], HEX);
+            byte4.toUpperCase();
+            String byte5 = String(macAddress[4], HEX);
+            byte5.toUpperCase();
+            String byte6 = String(macAddress[5], HEX);
+            byte6.toUpperCase();
+            return result + byte4 + byte5 + byte6;
+        }
+
     struct MessageHandler {
       static bool handlerValidator(OSCMessage & messageIN, String validator) {
         if(validator == "*") return true;
@@ -151,7 +180,7 @@ class EasyOsc {
             SLIPSerial.beginPacket();
             message.send(SLIPSerial);
             SLIPSerial.endPacket();
-            break;
+          break;
           default :
             #ifdef ESP32
             com->Udp.beginPacket(com->conf.outIP, com->conf.outPort);
@@ -167,19 +196,40 @@ class EasyOsc {
     struct ConnectionConf {
       String ssid;
       String pwd;
+      String hostname;
       uint16_t inPort;
       uint16_t outPort;
       IPAddress outIP;
       CONNECTION_TYPE type;
+
+      IPAddress localIP;
+      IPAddress gateway;
+      IPAddress subnet;
+
     public :
-      ConnectionConf () { setSSID("easy-OSC").setPWD("").setInPort(8888).setOutPort(9999).setOutIP(IPAddress (192, 168, 4, 255)).setConType(ACCESS_POINT); }
+      ConnectionConf () { 
+        setSSID("easy-OSC")
+        .setPWD("")
+        .setHostname(getId())
+        .setInPort(8888)
+        .setOutPort(9999)
+        .setOutIP(IPAddress (192, 168, 4, 255))
+        .setLocalIP(IPAddress (192, 168, 4, 1))
+        .setGateway(IPAddress (192, 168, 4, 1))
+        .setSubnet(IPAddress (255, 255, 0, 0))
+        .setConType(ACCESS_POINT); 
+      }
       ConnectionConf (const ConnectionConf &copy  ) {
         setSSID(copy.ssid);
         setPWD(copy.pwd);
+        setHostname(copy.hostname);
         setInPort(copy.inPort);
         setOutPort(copy.outPort);
         setOutIP(copy.outIP);
         setConType(copy.type);
+        setLocalIP(copy.localIP);
+        setGateway(copy.gateway);
+        setSubnet(copy.subnet);
       }
       // ConnectionConf (String ssid = "easy-OSC", String pwd = "", uint16_t inPort = 8888, uint16_t outPort = 9999, IPAddress outIP = IPAddress (192, 168, 4, 255), CONNECTION_TYPE type = ACCESS_POINT) : ssid(ssid), pwd(pwd), inPort(inPort), outPort(outPort), outIP(outIP), type(type){}
       ConnectionConf & setSSID(String value) { 
@@ -188,6 +238,10 @@ class EasyOsc {
       }
       ConnectionConf & setPWD(String value) { 
         pwd = value;
+        return *this; 
+      }
+      ConnectionConf & setHostname(String value) { 
+        hostname = value;
         return *this; 
       }
       ConnectionConf & setInPort(uint16_t value) { 
@@ -202,6 +256,22 @@ class EasyOsc {
         outIP = value;
         return *this; 
       }
+
+      ConnectionConf & setLocalIP(IPAddress value) { 
+        localIP = value;
+        return *this; 
+      }
+
+      ConnectionConf & setGateway(IPAddress value) { 
+        gateway = value;
+        return *this; 
+      }
+
+      ConnectionConf & setSubnet(IPAddress value) { 
+        subnet = value;
+        return *this; 
+      }
+      
       ConnectionConf & setConType(CONNECTION_TYPE value) { 
         type = value;
         return *this; 
@@ -211,9 +281,13 @@ class EasyOsc {
           "conType : " + String((uint8_t)type) + "\n" +
           "SSID    : " + ssid + "\n" +
           "pwd     : " + pwd + "\n" +
+          "hostname : " + hostname + "\n" +
+          "localIP   : " + localIP.toString()+ "\n" + 
+          "gateway   : " + gateway.toString() +"\n" + 
+          "subnet   : " + subnet.toString() + "\n" + 
           "inPort  : " + String(inPort) + "\n" +
           "outPort : " + String(outPort) + "\n" +
-          "outIP   : " + String(outIP[0]) + "." + String(outIP[1]) + "." + String(outIP[2]) + "." + String(outIP[3]) + "\n";
+          "outIP   : " + outIP.toString() + "\n";
       }
     };
 
@@ -224,24 +298,47 @@ class EasyOsc {
     #endif
 
     #ifdef ESP32
-      IPAddress begin() {
+      typedef bool (*Function)(void);
+      IPAddress begin(Function action, Function after) {
         switch (conf.type) {
           case USB_SERIAL : break;
 
           case REGULAR_WIFI:
+            WiFi.mode(WIFI_MODE_NULL);
+            WiFi.setHostname(conf.hostname.c_str());
+            
+            WiFi.mode(WIFI_STA);
+
+            if (!WiFi.config(conf.localIP, conf.gateway, conf.subnet)) {
+               Serial.println("STA Failed to configure");
+            }
+            
             if(conf.pwd.equals(""))WiFi.begin(conf.ssid);
             else WiFi.begin(conf.ssid, conf.pwd);
             Serial.println("Connecting on : " + conf.ssid);
             while(WiFi.status() != WL_CONNECTED){
               delay(500);
-              Serial.print(".");
+              action();
             }
             Serial.println("\nDone");
+
+            if (MDNS.begin(conf.hostname.c_str())) {
+              Serial.println("MDNS responder started");
+            }
 
             Udp.begin(conf.inPort);
            return WiFi.localIP();
 
           case ACCESS_POINT:
+            WiFi.mode(WIFI_MODE_NULL);
+            WiFi.setHostname(conf.hostname.c_str());
+            
+            WiFi.mode(WIFI_AP);
+            
+            if (!WiFi.config(conf.localIP, conf.gateway, conf.subnet)) {
+               Serial.println("STA Failed to configure");
+            }
+
             if(conf.pwd.equals("")){
               if(!WiFi.softAP(conf.ssid)){
                 Serial.println("Soft AP creation failed.");
@@ -253,6 +350,10 @@ class EasyOsc {
                 while(1);
               }
             }
+            if (MDNS.begin(conf.hostname.c_str())) {
+              Serial.println("MDNS responder started");
+            }
+
             Udp.begin(conf.inPort);
             return WiFi.softAPIP();
         }
@@ -322,8 +423,13 @@ class EasyOsc {
         "conType : " + CONNECTION_TYPE_DICT[(uint8_t)conf.type] + "(" + String((uint8_t)conf.type) + ")" +"\n" +
         "SSID    : " + conf.ssid + "\n" +
         "pwd     : " + conf.pwd + "\n" +
-        "inOSC   : " + String(ip[0]) + "." + String(ip[1]) + "." + String(ip[2]) + "." + String(ip[3]) + ":" + String(conf.inPort) + "\n" +
-        "outOSC  : " + String(conf.outIP[0]) + "." + String(conf.outIP[1]) + "." + String(conf.outIP[2]) + "." + String(conf.outIP[3]) + ":" + String(conf.outPort) + "\n" ;
+        "localIP : " + conf.localIP.toString() + "\n" +
+        "outIP   : " + conf.outIP.toString() + "\n" +
+        "routerIP: " + conf.gateway.toString() + "\n" +
+        "subnetIP: " + conf.subnet.toString() + "\n" +
+        "hostname: " + conf.hostname  + "\n" +
+        "OSC inPort : " + String(conf.inPort) + "\n" +
+        "OSC outPort: " + String(conf.outPort);
       return t;
     }
 
