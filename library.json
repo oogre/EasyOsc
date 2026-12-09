@@ -1,6 +1,6 @@
 {
     "name": "EasyOsc",
-    "version": "1.0.4",
+    "version": "1.0.6",
     "keywords": "sound, encoding, OSC",
     "license": "MIT",
     "description": "Wrapper for OSC library",
